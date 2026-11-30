@@ -4,7 +4,7 @@ This statement covers the Accesserty UI Kit components, demos and documentation
 in this repository. It describes what the kit aims for, what has actually been
 tested, what is known not to work, and how to report a barrier.
 
-Last reviewed: 23 November 2026, for UI Kit 3.0.3.
+Last reviewed: 30 November 2026, for UI Kit 3.0.4.
 
 ## What the kit aims for
 
@@ -63,7 +63,7 @@ every component in every combination.
 | Method | Environment | Scope |
 |---|---|---|
 | Automated unit tests | Chromium, in CI (GitHub Actions and GitLab CI) | All 15 component source files: semantics, keyboard, focus, form and event contracts |
-| Automated browser tests | Chrome, Firefox and Safari on macOS | Targeted keyboard and focus flows, standalone files and bundles, over HTTP and from local files |
+| Automated browser tests | Chrome and Firefox on macOS, UI Kit 3.0.4; Safari on macOS, last run for UI Kit 3.0.3 | Targeted keyboard and focus flows, standalone files and bundles, over HTTP and from local files. In Chrome, also accessibility-tree names for `au-input` labels |
 | Framework fixtures | Nuxt 4, Vue with Vite, Next.js 16 with React 19 | Every component type renders; selected bindings, server rendering and hydration |
 | Screen reader | Safari with VoiceOver on macOS, UI Kit 3.0.2, October 2026 | Only the [registration form case](demo/form-registration.html): names, required and invalid states, error summary, status messages |
 | Agent-operated keyboard checks | Chrome 156 on macOS, UI Kit 3.0.2 | Selected cases recorded in [29 October 2026 results](docs/accessibility/results/2026-10-29.md) |
@@ -71,7 +71,10 @@ every component in every combination.
 **Not yet tested:**
 
 - NVDA and JAWS on Windows, VoiceOver on iOS, TalkBack on Android
-- Screen-reader output for any component outside the registration form case
+- Screen-reader output for any component outside the registration form case,
+  including the 3.0.4 announcements made through `ariaNotify()`
+- Safari for the 3.0.4 changes: tabs find-in-page, carousel and pagination
+  announcements, and `au-input` label activation
 - Edge, and actual operating-system high-contrast modes (forced colors has been
   checked only with browser emulation)
 - Voice control, switch access and other input methods
@@ -100,6 +103,19 @@ cases. Their environments are plans, not results.
 - **Older browser engines** without element-reference properties get plain-text
   label fallbacks instead of the full accessible-name calculation. Give
   rich labels an explicit, localized `aria-label` there.
+- **Announcements cannot be confirmed as spoken.** Carousel and pagination
+  use `ariaNotify()` where the browser accepts it, otherwise a polite live
+  region; ChromeOS always gets the live region. The kit only chooses the
+  channel. It falls back when a Permissions Policy visibly blocks
+  `aria-notify` or the call throws. A policy the page cannot query is treated
+  as allowing the call, so a blocked announcement there can be silent. On
+  macOS, VoiceOver can drop an announcement when another accessibility event
+  happens at the same moment.
+- **A `<label for>` pointing at `au-input` is handled natively only where
+  shadow-root reference targets are supported** (Chrome and Edge 152 and later;
+  checked in Chrome). There the label names and activates the inner input.
+  In other browsers a click on the label only moves focus to the input, so a
+  label for `type="file"` or `type="color"` does not open the picker.
 - **Default colors target light backgrounds.** Dark or custom themes need their
   own contrast and focus-visibility checks.
 - **Text is not translated for you.** Labels, status messages and errors come
