@@ -1,4 +1,4 @@
-/*! Accesserty UI Kit v3.0.3 */
+/*! Accesserty UI Kit v3.0.4 */
 (function () {
   'use strict';
 
@@ -182,6 +182,20 @@
   ::slotted(.au-tab-panel[aria-hidden="false"]) {
     display: block;
   }
+  /* An unselected panel is hidden="until-found" where supported, so find-in-page
+     can reach it. It must keep a box for that; this collapses the box, and
+     !important lets it win over page styles on .au-tab-panel. */
+  ::slotted(.au-tab-panel[hidden="until-found" i]) {
+    display: block !important;
+    block-size: 0 !important;
+    min-block-size: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+  }
   ::slotted(.au-tab-panel:focus-visible) {
     outline: 2px solid var(--au-tabs-focus-shadow-color, oklch(0.45 0.15 260));
     outline-offset: -2px;
@@ -253,6 +267,8 @@
       this._selectedIndex = -1;
       this._entries = new Map();
       this._nextTabId = 1;
+      // Panels the browser is revealing; settled on a later task (see _settleReveal).
+      this._revealing = new Set();
       // Adopts a server-rendered declarative root when present (core/declarative.js).
       setupShadow(this, () => renderTabs(), (root, adopted) => {
         this.container = root.querySelector('.au-tabs');
@@ -350,6 +366,9 @@
           entry = {panel, li, button, originals: new Map(), written: new Map()};
           button.addEventListener('click', () => this._selectTab(this._panels.indexOf(panel)));
           button.addEventListener('keydown', event => this._onKeydown(event, this._panels.indexOf(panel)));
+          // Find-in-page or a text fragment into an unselected panel selects its tab.
+          entry.onBeforeMatch = () => this._reveal(panel);
+          panel.addEventListener('beforematch', entry.onBeforeMatch);
         }
         if (!panel.id) this._writePanel(entry, 'id', 'panel-' + uid());
         const label = tabLabel(panel.getAttribute('label'), this.getAttribute('data-text-tab'), index);
@@ -368,7 +387,12 @@
         entries.set(panel, entry);
       }
       for (const [panel, entry] of this._entries) {
-        if (!entries.has(panel)) { this._releasePanel(entry); entry.li.remove(); }
+        if (!entries.has(panel)) {
+          panel.removeEventListener('beforematch', entry.onBeforeMatch);
+          if (this._revealing.delete(panel)) this._absorbReveal(entry);
+          this._releasePanel(entry);
+          entry.li.remove();
+        }
       }
       let index = 0;
       for (const entry of entries.values()) {
@@ -400,8 +424,15 @@
         entry.button.tabIndex = selected ? 0 : -1;
         entry.li.classList.toggle('au-tablist-item--selected', selected);
         this._writePanel(entry, 'aria-hidden', String(!selected));
-        this._writePanel(entry, 'hidden', selected ? null : '');
-        this._writePanel(entry, 'inert', selected ? null : '');
+        if (this._revealing.has(panel)) ; else if (selected) {
+          this._writePanel(entry, 'hidden', null);
+        } else if (AuTabs.supportsUntilFound) {
+          // Unselected panels stay searchable; inert would also block find-in-page.
+          this._writePanel(entry, 'hidden', 'until-found');
+        } else {
+          this._writePanel(entry, 'hidden', '');
+        }
+        this._writePanel(entry, 'inert', selected || AuTabs.supportsUntilFound ? null : '');
         const currentTabindex = panel.getAttribute('tabindex');
         const originalTabindex = entry.written.has('tabindex') && currentTabindex === entry.written.get('tabindex')
           ? entry.originals.get('tabindex') : currentTabindex;
@@ -421,14 +452,42 @@
       else if (!explicit && labels.length) this.tabsList.setAttribute('aria-label', labels.map(element => element.getAttribute('aria-label') || element.textContent).join(' ').trim());
     }
 
-    _selectTab(index, {focus = true, emit = true} = {}) {
+    _reveal(panel) {
+      const index = this._panels.indexOf(panel);
+      if (index < 0) return;
+      this._revealing.add(panel);
+      this._selectTab(index, {focus: false, reveal: true});
+      setTimeout(() => this._settleReveal(panel));
+    }
+
+    // The browser removing this component's own hidden value is accepted as the
+    // component's; returns false when a consumer set a different value meanwhile.
+    _absorbReveal(entry) {
+      const current = entry.panel.getAttribute('hidden'), written = entry.written.get('hidden');
+      if (current === null && written !== null) entry.written.set('hidden', null);
+      else if (current !== written) return false;
+      return true;
+    }
+
+    // Runs on a later task, after the browser has finished revealing (or given up).
+    // A consumer's hidden value is left alone; otherwise the panel follows the
+    // selection as it is now, which a change handler may already have moved.
+    _settleReveal(panel) {
+      if (!this._revealing.delete(panel)) return;
+      const entry = this._entries.get(panel);
+      if (!entry || !this._absorbReveal(entry)) return;
+      this._syncSelection();
+    }
+
+    _selectTab(index, {focus = true, emit = true, reveal = false} = {}) {
       if (!Number.isInteger(index) || index < 0 || index >= this._tabs.length) return;
       const changed = this._selectedIndex !== index;
       const focusWasInPanel = this._focusInPanel && this._focusInPanel !== this._panels[index];
       this._selectedIndex = index;
       this._selectedPanel = this._panels[index];
       this._syncSelection();
-      if (focus || focusWasInPanel || this._tabs.includes(this.shadowRoot.activeElement)) this._tabs[index].focus();
+      // A revealed match keeps the page where the browser scrolled it.
+      if (focus || focusWasInPanel || this._tabs.includes(this.shadowRoot.activeElement)) this._tabs[index].focus({preventScroll: reveal});
       if (changed && emit) this.dispatchEvent(new CustomEvent('au-tab-change', {
         bubbles: true, composed: true,
         detail: {index, label: this._entries.get(this._selectedPanel).label},
@@ -451,6 +510,8 @@
       event.preventDefault();
       this._selectTab(next);
     }
+
+    static supportsUntilFound = typeof HTMLElement !== 'undefined' && 'onbeforematch' in HTMLElement.prototype;
 
     get selectedIndex() { return this._selectedIndex; }
 

@@ -35,7 +35,9 @@ export function forwardAria(host, target, { explicit, hasOwnLabel, mirrorPrefix 
   if (explicit) target.setAttribute('aria-label', explicit);
   else target.removeAttribute('aria-label');
   if ('ariaLabelledByElements' in target) target.ariaLabelledByElements = labels;
-  else if (!explicit && labels.length) {
+  // aria-labelledby outranks aria-label, as in the browser's own name
+  // computation, so its text replaces an explicit aria-label here.
+  else if (labels.length) {
     target.setAttribute('aria-label', labels.map(element => element.getAttribute('aria-label') || element.textContent).join(' ').trim());
   }
   if ('ariaDescribedByElements' in target) target.ariaDescribedByElements = descriptions;

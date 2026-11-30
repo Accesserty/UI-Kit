@@ -1,4 +1,4 @@
-/*! Accesserty UI Kit v3.0.3 */
+/*! Accesserty UI Kit v3.0.4 */
 (function () {
   'use strict';
 

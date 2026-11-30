@@ -1,4 +1,5 @@
 import { uid } from '../core/id.js';
+import { ariaNotifyPolite, viewOf } from '../core/announce.js';
 class AuCarousel extends HTMLElement {
   static get observedAttributes() {
     return [
@@ -338,6 +339,7 @@ class AuCarousel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._cancelAnnouncement();
     this._slot.removeEventListener('slotchange', this._onSlotChange);
     this._pagination.removeEventListener('keydown', this._onPaginationKeydown);
     this._prevBtn.removeEventListener('click', this._onPrevClick);
@@ -460,7 +462,7 @@ class AuCarousel extends HTMLElement {
 
     if (!total) {
       this._current = -1;
-      this._live.textContent='';this._apply();
+      this._cancelAnnouncement();this._apply();
       if (focusedDot >= 0) this._wrapper.focus({preventScroll:true});
       return;
     }
@@ -551,9 +553,9 @@ class AuCarousel extends HTMLElement {
       // name, so skip the live region then to avoid a double announcement. It
       // still fires for prev/next, swipe/scroll and programmatic changes.
       if (!this._pagination.contains(this.shadowRoot.activeElement)) {
-        const tpl = this.getAttribute('data-live-template') || '{title}, item {current} of {total}';
-        // A positional fallback name already says where the slide is.
-        this._live.textContent = this._realNames[idx] ? this._fill(tpl, this._names[idx], idx) : this._names[idx];
+        this._queueAnnouncement();
+      } else {
+        this._cancelAnnouncement();
       }
       this.dispatchEvent(
         new CustomEvent('au-slide-change', {
@@ -563,6 +565,32 @@ class AuCarousel extends HTMLElement {
         })
       );
     }
+  }
+
+  // ariaNotify first, the polite live region as fallback (core/announce.js).
+  // Changes within one frame speak once, for the slide current at that frame.
+  // The frame re-checks the state, so a slide that was emptied, a dot that
+  // took focus (it names itself) or a disconnect in between stays silent.
+  _queueAnnouncement() {
+    this._live.textContent = '';
+    if (this._announceFrame) return;
+    this._announceView = viewOf(this);
+    this._announceFrame = this._announceView.requestAnimationFrame(() => {
+      this._announceFrame = 0;
+      const idx = this._current;
+      if (!this.isConnected || idx < 0 || !this._slides[idx]) return;
+      if (this._pagination.contains(this.shadowRoot.activeElement)) return;
+      const tpl = this.getAttribute('data-live-template') || '{title}, item {current} of {total}';
+      // A positional fallback name already says where the slide is.
+      const text = this._realNames[idx] ? this._fill(tpl, this._names[idx], idx) : this._names[idx];
+      if (text && !ariaNotifyPolite(this._wrapper, text)) this._live.textContent = text;
+    });
+  }
+
+  _cancelAnnouncement() {
+    if (this._announceFrame) this._announceView.cancelAnimationFrame(this._announceFrame);
+    this._announceFrame = 0;
+    this._live.textContent = '';
   }
 
   slideTo(i) {

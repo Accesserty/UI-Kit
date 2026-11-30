@@ -1,13 +1,32 @@
 import { uid } from '../core/id.js';
 import { upgradeProperties } from '../core/upgrade.js';
-import { forwardAria, forwardInvalid } from '../core/aria.js';
+import { forwardAria, forwardInvalid, idRefs } from '../core/aria.js';
 import { AuFormElement } from '../core/form-element.js';
 class AuInput extends AuFormElement {
 
   constructor() {
     super();
-    this.attachShadow({ mode: 'open' });
     this._id = this.getAttribute('id') || uid('au-input-');
+    // delegatesFocus: a <label for> on the host, a click on the component's
+    // padding, and host.focus() all move focus to the inner input, in every
+    // browser. referenceTarget (where supported) also makes ID references to
+    // the host, such as <label for>, point at the inner input itself, so the
+    // browser names it and clicking the label activates it natively.
+    this.attachShadow({ mode: 'open', delegatesFocus: true });
+    this._syncReferenceTarget();
+    // Without a reference target, activating a <label for> clicks the host
+    // itself. Delegated focus would keep focus on the clear button if it had
+    // it, so move focus to the input as a native label does. (A script calling
+    // host.click() does the same.) Clicks inside the component start at an
+    // inner node and are left alone. Only focus moves: a label for
+    // type="file" or "color" does not open the picker on this path.
+    this.addEventListener('click', event => {
+      if (event.composedPath()[0] !== this || !this.input || this.input.disabled) return;
+      // The second and third clicks of a double or triple click select the
+      // label's text; Chrome and Firefox do not focus a native control then.
+      if (event.detail > 1) return;
+      if (this.shadowRoot.activeElement !== this.input) this.input.focus();
+    });
 
     const style = document.createElement('style');
     style.textContent = `
@@ -286,6 +305,7 @@ class AuInput extends AuFormElement {
       this._id = newValue || uid('au-input-');
       this.input.id = this._id;
       this.labelEl.htmlFor = this._id;
+      this._syncReferenceTarget();
     } else if (['aria-label','aria-labelledby','aria-describedby'].includes(name)) {
       this._syncAccessibleReferences();
     } else if (name === 'aria-invalid') {
@@ -509,8 +529,28 @@ class AuInput extends AuFormElement {
 
   _syncAccessibleReferences() {
     if (!this.input) return;
-    forwardAria(this, this.input, { explicit: this.getAttribute('aria-label'), hasOwnLabel: !!this.getAttribute('label'), mirrorPrefix: 'au-input-' });
+    const hasOwnLabel = !!this.getAttribute('label');
+    forwardAria(this, this.input, { explicit: this.getAttribute('aria-label'), hasOwnLabel, mirrorPrefix: 'au-input-' });
+    // With a reference target, a <label for> on the host also labels the
+    // inner input natively, and would be joined to the component's own label.
+    // Keep the documented order (aria-labelledby, aria-label, label, then
+    // <label for>) by naming the input from its own label explicitly.
+    if (hasOwnLabel && this._usesReferenceTarget() && !this.getAttribute('aria-label')
+      && !idRefs(this, 'aria-labelledby').length && 'ariaLabelledByElements' in this.input) {
+      this.input.ariaLabelledByElements = [this.labelEl];
+    }
     this.labelEl.hidden = !this.labelEl.textContent;
+  }
+
+  _usesReferenceTarget() {
+    return 'referenceTarget' in this.shadowRoot;
+  }
+
+  // The inner input carries the same id as the host, so ID references to the
+  // host resolve to it. Browsers without reference targets keep the forwarded
+  // name and description from forwardAria().
+  _syncReferenceTarget() {
+    if (this._usesReferenceTarget()) this.shadowRoot.referenceTarget = this._id;
   }
 
   _updateColorCode() {

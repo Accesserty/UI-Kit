@@ -381,10 +381,135 @@ describe('AuInput', () => {
     root.innerHTML='<label for="field">Account</label><span id="help">Use your name</span><au-input id="field" aria-describedby="help"></au-input>';
     await nextFrame();
     const el=root.querySelector('au-input');
-    expect(el.input.ariaLabelledByElements).to.deep.equal([root.querySelector('label')]);
+    if ('referenceTarget' in ShadowRoot.prototype) {
+      // The label resolves to the inner input natively; nothing is forwarded.
+      expect(el.shadowRoot.referenceTarget).to.equal('field');
+      expect(el.internals.labels).to.have.length(0);
+      expect(el.input.ariaLabelledByElements).to.have.length(0);
+    } else {
+      expect(el.input.ariaLabelledByElements).to.deep.equal([root.querySelector('label')]);
+    }
     expect(el.input.ariaDescribedByElements).to.deep.equal([root.querySelector('#help')]);
     root.querySelector('#help').remove();await nextFrame();
     expect(el.input.ariaDescribedByElements).to.have.length(0);
+  });
+
+  // Constructs the fixture with ShadowRoot.prototype.referenceTarget hidden,
+  // as in a browser without reference targets.
+  async function withoutReferenceTarget(run) {
+    const descriptor=Object.getOwnPropertyDescriptor(ShadowRoot.prototype,'referenceTarget');
+    if(descriptor) delete ShadowRoot.prototype.referenceTarget;
+    try { return await run(); } finally { if(descriptor) Object.defineProperty(ShadowRoot.prototype,'referenceTarget',descriptor); }
+  }
+
+  for (const [title, setup] of [['with reference targets', run => run()], ['without reference targets', withoutReferenceTarget]]) {
+    it(`moves focus to the inner input from a <label for> on the host (${title})`, async function () {
+      if (title === 'with reference targets' && !('referenceTarget' in ShadowRoot.prototype)) this.skip();
+      await setup(async () => {
+        const wrapper=await fixture(html`<div><label for="click-field">Account</label><au-input id="click-field" value="Text" data-clear></au-input></div>`);
+        const el=wrapper.querySelector('au-input');
+        await nextFrame();
+        expect(el.shadowRoot.referenceTarget === 'click-field', 'path under test').to.equal(title === 'with reference targets');
+        const label=wrapper.querySelector('label');
+        label.click();
+        // Compare identities: a failing deep-equal on elements serializes the page.
+        expect(document.activeElement === el, 'host is the active element').to.equal(true);
+        expect(el.shadowRoot.activeElement === el.input, 'inner input has focus').to.equal(true);
+        // Delegated focus alone would leave focus on the clear button.
+        el.clearButton.focus();
+        label.click();
+        expect(el.shadowRoot.activeElement === el.input, 'label click leaves the clear button').to.equal(true);
+        // Clicks inside the component keep their own target, including a
+        // button the author slots into the affix.
+        const reveal=document.createElement('button');
+        reveal.type='button';reveal.slot='affix';reveal.textContent='Show';
+        el.append(reveal);
+        await nextFrame(); // the affix shows after slotchange
+        reveal.focus();
+        expect(document.activeElement === reveal, 'slotted button focusable').to.equal(true);
+        reveal.click();
+        expect(document.activeElement === reveal, 'slotted button keeps focus').to.equal(true);
+        el.clearButton.focus();
+        el.clearButton.click();
+        expect(el.value).to.equal('');
+      });
+    });
+  }
+
+  it('leaves focus alone on the repeat clicks of a double click (no reference targets)', async () => {
+    await withoutReferenceTarget(async () => {
+      const wrapper=await fixture(html`<div><button id="sel-before">Before</button><au-input id="sel-field"></au-input></div>`);
+      const el=wrapper.querySelector('au-input');
+      await nextFrame();
+      wrapper.querySelector('#sel-before').focus();
+      el.dispatchEvent(new MouseEvent('click',{bubbles:true,composed:true,detail:2}));
+      expect(el.shadowRoot.activeElement === el.input, 'focus not moved').to.equal(false);
+      el.dispatchEvent(new MouseEvent('click',{bubbles:true,composed:true,detail:1}));
+      expect(el.shadowRoot.activeElement === el.input, 'focus moved').to.equal(true);
+    });
+  });
+
+  it('lets the browser label the inner input natively when it resolves reference targets', async function () {
+    if (!('referenceTarget' in ShadowRoot.prototype)) this.skip();
+    const wrapper=await fixture(html`<div><label for="native-field">Account</label><au-input id="native-field"></au-input></div>`);
+    const el=wrapper.querySelector('au-input');
+    await nextFrame();
+    // input.labels also lists the component's own (empty, hidden) label.
+    const outside=wrapper.querySelector('label');
+    const hasOutside=()=>[...el.input.labels].includes(outside);
+    expect(hasOutside()).to.equal(true);
+    expect(el.internals.labels).to.have.length(0);
+    expect(el.input.hasAttribute('aria-label')).to.equal(false);
+    el.id='renamed-field';
+    expect(hasOutside()).to.equal(false);
+    outside.htmlFor='renamed-field';
+    expect(hasOutside()).to.equal(true);
+  });
+
+  it('keeps the component label ahead of a <label for> when the browser resolves reference targets', async function () {
+    if (!('referenceTarget' in ShadowRoot.prototype) || !('ariaLabelledByElements' in Element.prototype)) this.skip();
+    const wrapper=await fixture(html`<div><label for="own-field">Outside</label><span id="own-name">Named</span><au-input id="own-field" label="Inside"></au-input></div>`);
+    const el=wrapper.querySelector('au-input');
+    await nextFrame();
+    expect(el.input.ariaLabelledByElements).to.deep.equal([el.labelEl]);
+    el.setAttribute('aria-labelledby','own-name');
+    expect(el.input.ariaLabelledByElements).to.deep.equal([wrapper.querySelector('#own-name')]);
+    el.removeAttribute('aria-labelledby');
+    el.setAttribute('aria-label','Explicit');
+    expect(el.input.ariaLabelledByElements).to.have.length(0);
+    expect(el.input.getAttribute('aria-label')).to.equal('Explicit');
+    el.removeAttribute('aria-label');
+    el.removeAttribute('label');
+    expect(el.input.ariaLabelledByElements).to.have.length(0);
+  });
+
+  it('points ID references at the inner input and follows id changes', async function () {
+    if (!('referenceTarget' in ShadowRoot.prototype)) this.skip();
+    const el=await fixture(html`<au-input id="first-id"></au-input>`);
+    expect(el.shadowRoot.referenceTarget).to.equal('first-id');
+    el.id='second-id';
+    expect(el.shadowRoot.referenceTarget).to.equal('second-id');
+    expect(el.input.id).to.equal('second-id');
+    el.removeAttribute('id');
+    expect(el.shadowRoot.referenceTarget).to.equal(el.input.id);
+    expect(el.input.id).to.match(/^au-input-/);
+  });
+
+  it('keeps the reference target on the input that replaces it after a form reset', async function () {
+    if (!('referenceTarget' in ShadowRoot.prototype)) this.skip();
+    const form=await fixture(html`<form><label for="reset-field">Account</label><au-input id="reset-field" value="a"></au-input></form>`);
+    const el=form.querySelector('au-input');
+    el.value='changed';
+    form.reset();
+    form.querySelector('label').click();
+    expect(el.shadowRoot.activeElement === el.input, 'inner input has focus').to.equal(true);
+  });
+
+  it('leaves the shadow root without a referenceTarget expando where unsupported', async () => {
+    await withoutReferenceTarget(async () => {
+      const el=await fixture(html`<au-input id="plain-field"></au-input>`);
+      expect(Object.hasOwn(el.shadowRoot,'referenceTarget')).to.equal(false);
+    });
   });
 
   it('falls back to plain-text labeling and an internal description mirror on older engines', async () => {
@@ -397,6 +522,12 @@ describe('AuInput', () => {
       const wrapper=await fixture(html`<div><span id="legacy-name">Account</span><span id="legacy-help">Required</span><au-input aria-labelledby="legacy-name" aria-describedby="legacy-help"></au-input></div>`);
       const el=wrapper.querySelector('au-input');
       expect(el.input.getAttribute('aria-label')).to.equal('Account');
+      // aria-labelledby outranks aria-label, as in the native name computation.
+      el.setAttribute('aria-label','Explicit');
+      expect(el.input.getAttribute('aria-label')).to.equal('Account');
+      el.removeAttribute('aria-labelledby');
+      expect(el.input.getAttribute('aria-label')).to.equal('Explicit');
+      el.removeAttribute('aria-label');
       const mirror=el.shadowRoot.getElementById(el.input.getAttribute('aria-describedby'));
       expect(mirror.textContent).to.equal('Required');
       wrapper.querySelector('#legacy-help').textContent='Updated help';await nextFrame();

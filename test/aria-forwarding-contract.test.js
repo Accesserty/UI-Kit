@@ -45,7 +45,12 @@ describe('ARIA forwarding without element references', () => {
       expect(el._descriptionMirror.hidden).to.be.true;
       expect(el._descriptionMirror.textContent).to.equal('As on your ID');
       expect(control.getAttribute('aria-describedby')).to.equal(el._descriptionMirror.id);
+      // aria-labelledby outranks aria-label, as it does where element
+      // references exist and in the browser's own name computation.
       el.setAttribute('aria-label', 'Explicit name');
+      await nextFrame();
+      expect(control.getAttribute('aria-label')).to.equal('Delivery address');
+      el.removeAttribute('aria-labelledby');
       await nextFrame();
       expect(control.getAttribute('aria-label')).to.equal('Explicit name');
     }));

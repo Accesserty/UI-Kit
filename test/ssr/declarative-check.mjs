@@ -30,7 +30,7 @@ try{
   await page.waitForFunction(()=>document.getElementById('ready')?.textContent==='true'&&['au-accordion-item','au-tabs','au-breadcrumbs'].every(t=>customElements.get(t)));
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(selector=>{const all=[...document.querySelectorAll(selector)];return all.length===__serverNodes.size&&all.every(h=>{const node=__serverNodes.get(h);return node?.isConnected&&h.shadowRoot.contains(node);});},hosts),true,`${label}: server shadow nodes adopted, not rebuilt`);
-  assert.equal(await page.evaluate(()=>{const t=document.getElementById('dsd-tabs');return [...t.children].map(p=>p.getAttribute('role')+'/'+p.hidden).join()+'|'+!!t.shadowRoot.querySelector('style[data-preselect]');}),'tabpanel/true,tabpanel/false,tabpanel/true|false',`${label}: tabs took over the panels`);
+  assert.equal(await page.evaluate(()=>{const t=document.getElementById('dsd-tabs');return [...t.children].map(p=>p.getAttribute('role')+'/'+(p.hidden===true||p.hidden==='until-found')).join()+'|'+!!t.shadowRoot.querySelector('style[data-preselect]');}),'tabpanel/true,tabpanel/false,tabpanel/true|false',`${label}: tabs took over the panels`);
   // The adopted components still work and still follow framework updates.
   await page.evaluate(()=>document.getElementById('q1').button.click());
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('au-accordion-item')].map(i=>i.open)),[true,false],`${label}: exclusive accordion after a click`);

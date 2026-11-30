@@ -1,5 +1,6 @@
 import { uid } from '../core/id.js';
 import { upgradeProperties } from '../core/upgrade.js';
+import { ariaNotifyPolite, viewOf } from '../core/announce.js';
 class AuPagination extends HTMLElement {
   static get observedAttributes() {
     return [
@@ -35,7 +36,7 @@ class AuPagination extends HTMLElement {
 
   disconnectedCallback() {
     cancelAnimationFrame(this._renderFrame);
-    cancelAnimationFrame(this._announceFrame);
+    this._cancelAnnouncement();
     this._updatePending = false;
   }
 
@@ -371,6 +372,11 @@ class AuPagination extends HTMLElement {
     }
   }
 
+  _cancelAnnouncement() {
+    if (this._announceFrame) this._announceView.cancelAnimationFrame(this._announceFrame);
+    this._announceFrame = 0;
+  }
+
   _goto(page) {
     if (!Number.isSafeInteger(page)) return;
     if (page < 1) page = 1;
@@ -381,10 +387,15 @@ class AuPagination extends HTMLElement {
     this.announce(this.formatText(this.texts.pageAnnouncement, { page: this.currentPage }));
   }
 
+  // Coalesced to one frame so rapid page changes speak only the last page.
+  // ariaNotify first; the live region is the fallback (see core/announce.js).
   announce(message) {
-    cancelAnimationFrame(this._announceFrame);
+    this._cancelAnnouncement();
     while (this.liveRegion.firstChild) this.liveRegion.removeChild(this.liveRegion.firstChild);
-    this._announceFrame = requestAnimationFrame(() => {
+    this._announceView = viewOf(this);
+    this._announceFrame = this._announceView.requestAnimationFrame(() => {
+      this._announceFrame = 0;
+      if (ariaNotifyPolite(this._nodes.get('nav') || this, message)) return;
       const span = document.createElement('span');
       span.textContent = message;
       this.liveRegion.appendChild(span);

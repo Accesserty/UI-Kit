@@ -107,6 +107,26 @@ async function verify(api,url,name){
   await e(()=>document.documentElement.dir='ltr');
   await key('ArrowRight');assert.equal(await e(()=>controls.rating.value),4);
   console.log(`${name} RTL PASS: tabs and rating visual horizontal keys, unchanged vertical keys and dynamic direction`);
+  // A pointer click on a <label for> outside the component focuses the inner
+  // input (delegated focus everywhere; a reference target where supported).
+  await e(()=>document.getElementById('before-tabs').focus());
+  await api.click('labelled-label');
+  assert.equal(await e(()=>{const host=document.getElementById('labelled');return document.activeElement===host&&host.shadowRoot.activeElement===host.input;}),true,'label click focuses the inner input');
+  await api.type('a@b.c');
+  assert.equal(await e(()=>document.getElementById('labelled').value),'a@b.c');
+  // Double-clicking a label to select its text behaves as for a native input.
+  const afterDouble=async id=>{await e(()=>{document.getSelection().removeAllRanges();document.getElementById('before-tabs').focus();});await api.dblclick(id);return e(()=>{const a=document.activeElement;return a.id==='native-text'||(a.id==='labelled'&&a.shadowRoot.activeElement===a.input);});};
+  const nativeDouble=await afterDouble('native-label');
+  assert.equal(await afterDouble('labelled-label'),nativeDouble,'double-click on the label matches a native input');
+  await e(()=>document.getSelection().removeAllRanges());
+  if(api.textboxNames){
+    // Chrome's own accessibility tree: the outside label names the input, and
+    // the component's label wins over it without being joined to it.
+    const names=await api.textboxNames();
+    assert.ok(names.includes('Email'),`textbox names: ${names}`);
+    assert.ok(names.includes('Inside')&&!names.some(n=>n.includes('Outside')),`textbox names: ${names}`);
+  }
+  console.log(`${name} input PASS: external <label for> click focuses the inner input; double-click ${nativeDouble?'focuses':'does not focus'} as on a native input`+(api.textboxNames?'; accessibility-tree names':''));
   console.log(`${name} PASS ${url}: seven targeted controls; native reset/disabled FormData. No speech assertion.`);
 }
 try{
@@ -116,14 +136,15 @@ try{
       let api;
       if(name==='chrome'){
         browser=await chromium.launch({channel:'chrome',headless:true});const page=await browser.newPage();
-        api={goto:url=>page.goto(url),evaluate:(fn,arg)=>page.evaluate(fn,arg),wait:fn=>page.waitForFunction(fn),key:k=>page.keyboard.press(k==='Space'?' ':k),type:t=>page.keyboard.type(t)};
+        api={goto:url=>page.goto(url),evaluate:(fn,arg)=>page.evaluate(fn,arg),wait:fn=>page.waitForFunction(fn),key:k=>page.keyboard.press(k==='Space'?' ':k),type:t=>page.keyboard.type(t),click:id=>page.click('#'+id),dblclick:id=>page.dblclick('#'+id),
+          textboxNames:async()=>{const cdp=await page.context().newCDPSession(page);const {nodes}=await cdp.send('Accessibility.getFullAXTree');await cdp.detach();return nodes.filter(n=>n.role?.value==='textbox'&&!n.ignored).map(n=>n.name?.value||'');}};
       }else{
         assert.ok(process.env.UI_KIT_WEBDRIVER_MODULE,'Set UI_KIT_WEBDRIVER_MODULE');
         const moduleURL=pathToFileURL(process.env.UI_KIT_WEBDRIVER_MODULE);
         const {default:w}=await import(moduleURL.href),{default:f}=await import(new URL('./firefox.js',moduleURL).href);
         let builder=new w.Builder().forBrowser(name);if(name==='firefox')builder=builder.setFirefoxOptions(new f.Options().addArguments('-headless'));
         driver=await builder.build();
-        api={goto:url=>driver.get(url),evaluate:(fn,arg)=>driver.executeScript(fn,arg),wait:fn=>driver.wait(()=>driver.executeScript(fn),5000),type:t=>driver.actions().sendKeys(t).perform(),key:k=>k==='Alt+Tab'?driver.actions().keyDown(w.Key.ALT).sendKeys(w.Key.TAB).keyUp(w.Key.ALT).perform():driver.actions().sendKeys(({Tab:w.Key.TAB,Enter:w.Key.ENTER,Space:w.Key.SPACE,ArrowRight:w.Key.ARROW_RIGHT,ArrowLeft:w.Key.ARROW_LEFT,ArrowDown:w.Key.ARROW_DOWN,ArrowUp:w.Key.ARROW_UP})[k]).perform()};
+        api={click:id=>driver.findElement(w.By.id(id)).click(),dblclick:async id=>driver.actions().doubleClick(await driver.findElement(w.By.id(id))).perform(),goto:url=>driver.get(url),evaluate:(fn,arg)=>driver.executeScript(fn,arg),wait:fn=>driver.wait(()=>driver.executeScript(fn),5000),type:t=>driver.actions().sendKeys(t).perform(),key:k=>k==='Alt+Tab'?driver.actions().keyDown(w.Key.ALT).sendKeys(w.Key.TAB).keyUp(w.Key.ALT).perform():driver.actions().sendKeys(({Tab:w.Key.TAB,Enter:w.Key.ENTER,Space:w.Key.SPACE,ArrowRight:w.Key.ARROW_RIGHT,ArrowLeft:w.Key.ARROW_LEFT,ArrowDown:w.Key.ARROW_DOWN,ArrowUp:w.Key.ARROW_UP})[k]).perform()};
       }
       for(const url of urls)await verify(api,url,name);
     }finally{await browser?.close();await driver?.quit();}

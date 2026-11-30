@@ -163,8 +163,11 @@ describe('AuTextarea', () => {
       expect(el.textarea.getAttribute('aria-label')).to.equal('Translated');
       wrapper.children[1].remove();await nextFrame();
       expect(el.textarea.hasAttribute('aria-describedby')).to.be.false;
-      el.setAttribute('aria-label', 'Explicit');expect(el.textarea.getAttribute('aria-label')).to.equal('Explicit');
-      el.removeAttribute('aria-label');wrapper.firstElementChild.remove();await nextFrame();
+      // aria-labelledby outranks aria-label, as in the native name computation.
+      el.setAttribute('aria-label', 'Explicit');expect(el.textarea.getAttribute('aria-label')).to.equal('Translated');
+      wrapper.firstElementChild.remove();await nextFrame();
+      expect(el.textarea.getAttribute('aria-label')).to.equal('Explicit');
+      el.removeAttribute('aria-label');
       expect(el.textarea.hasAttribute('aria-label')).to.be.false;
     } finally {for (const [owner, name, descriptor] of saved) Object.defineProperty(owner, name, descriptor);}
   });

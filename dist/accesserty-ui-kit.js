@@ -1,4 +1,4 @@
-/*! Accesserty UI Kit v3.0.3 */
+/*! Accesserty UI Kit v3.0.4 */
 (function() {
 	// src/core/declarative.js
 	/**
@@ -659,6 +659,57 @@
 	function uid(prefix = "") {
 		return prefix + crypto.getRandomValues(/* @__PURE__ */ new Uint32Array(1))[0].toString(36);
 	}
+	// src/core/announce.js
+	function isChromeOS(nav) {
+		if (!nav) return false;
+		if (nav.userAgentData && nav.userAgentData.platform === "Chrome OS") return true;
+		return /\bCrOS\b/.test(nav.userAgent || "");
+	}
+	function policyBlocks(doc) {
+		const policy = doc && (doc.permissionsPolicy || doc.featurePolicy);
+		if (!policy || typeof policy.allowsFeature !== "function") return false;
+		if (typeof policy.features === "function") {
+			let known;
+			try {
+				known = policy.features();
+			} catch {
+				return false;
+			}
+			if (!Array.isArray(known) || !known.includes("aria-notify")) return false;
+		}
+		try {
+			return !policy.allowsFeature("aria-notify");
+		} catch {
+			return false;
+		}
+	}
+	function envFor(target) {
+		const doc = target.ownerDocument;
+		return {
+			document: doc,
+			navigator: doc && doc.defaultView ? doc.defaultView.navigator : globalThis.navigator
+		};
+	}
+	function canAriaNotify(target, env) {
+		if (!target || typeof target.ariaNotify !== "function" || !target.isConnected) return false;
+		env = env || envFor(target);
+		if (isChromeOS(env.navigator)) return false;
+		if (policyBlocks(env.document)) return false;
+		return true;
+	}
+	function ariaNotifyPolite(target, message, env) {
+		if (!message || !canAriaNotify(target, env)) return false;
+		try {
+			target.ariaNotify(message, { priority: "normal" });
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	function viewOf(target) {
+		const view = target && target.ownerDocument && target.ownerDocument.defaultView;
+		return view && typeof view.requestAnimationFrame === "function" ? view : globalThis;
+	}
 	// src/components/carousel.js
 	var AuCarousel = class extends HTMLElement {
 		static get observedAttributes() {
@@ -967,6 +1018,7 @@
 			this._observeLabelRoot();
 		}
 		disconnectedCallback() {
+			this._cancelAnnouncement();
 			this._slot.removeEventListener("slotchange", this._onSlotChange);
 			this._pagination.removeEventListener("keydown", this._onPaginationKeydown);
 			this._prevBtn.removeEventListener("click", this._onPrevClick);
@@ -1078,7 +1130,7 @@
 			for (const dot of oldDots.values()) if (!this._dots.includes(dot)) dot.remove();
 			if (!total) {
 				this._current = -1;
-				this._live.textContent = "";
+				this._cancelAnnouncement();
 				this._apply();
 				if (focusedDot >= 0) this._wrapper.focus({ preventScroll: true });
 				return;
@@ -1145,10 +1197,8 @@
 			this._current = idx;
 			this._apply();
 			if (changed && this._slides.length) {
-				if (!this._pagination.contains(this.shadowRoot.activeElement)) {
-					const tpl = this.getAttribute("data-live-template") || "{title}, item {current} of {total}";
-					this._live.textContent = this._realNames[idx] ? this._fill(tpl, this._names[idx], idx) : this._names[idx];
-				}
+				if (!this._pagination.contains(this.shadowRoot.activeElement)) this._queueAnnouncement();
+				else this._cancelAnnouncement();
 				this.dispatchEvent(new CustomEvent("au-slide-change", {
 					bubbles: true,
 					composed: true,
@@ -1159,6 +1209,25 @@
 					}
 				}));
 			}
+		}
+		_queueAnnouncement() {
+			this._live.textContent = "";
+			if (this._announceFrame) return;
+			this._announceView = viewOf(this);
+			this._announceFrame = this._announceView.requestAnimationFrame(() => {
+				this._announceFrame = 0;
+				const idx = this._current;
+				if (!this.isConnected || idx < 0 || !this._slides[idx]) return;
+				if (this._pagination.contains(this.shadowRoot.activeElement)) return;
+				const tpl = this.getAttribute("data-live-template") || "{title}, item {current} of {total}";
+				const text = this._realNames[idx] ? this._fill(tpl, this._names[idx], idx) : this._names[idx];
+				if (text && !ariaNotifyPolite(this._wrapper, text)) this._live.textContent = text;
+			});
+		}
+		_cancelAnnouncement() {
+			if (this._announceFrame) this._announceView.cancelAnimationFrame(this._announceFrame);
+			this._announceFrame = 0;
+			this._live.textContent = "";
 		}
 		slideTo(i) {
 			if (!this._slides.length) return;
@@ -1278,7 +1347,7 @@
 		if (explicit) target.setAttribute("aria-label", explicit);
 		else target.removeAttribute("aria-label");
 		if ("ariaLabelledByElements" in target) target.ariaLabelledByElements = labels;
-		else if (!explicit && labels.length) target.setAttribute("aria-label", labels.map((element) => element.getAttribute("aria-label") || element.textContent).join(" ").trim());
+		else if (labels.length) target.setAttribute("aria-label", labels.map((element) => element.getAttribute("aria-label") || element.textContent).join(" ").trim());
 		if ("ariaDescribedByElements" in target) target.ariaDescribedByElements = descriptions;
 		else if (descriptions.length) {
 			if (!host._descriptionMirror) {
@@ -2824,8 +2893,17 @@
 	var AuInput = class extends AuFormElement {
 		constructor() {
 			super();
-			this.attachShadow({ mode: "open" });
 			this._id = this.getAttribute("id") || uid("au-input-");
+			this.attachShadow({
+				mode: "open",
+				delegatesFocus: true
+			});
+			this._syncReferenceTarget();
+			this.addEventListener("click", (event) => {
+				if (event.composedPath()[0] !== this || !this.input || this.input.disabled) return;
+				if (event.detail > 1) return;
+				if (this.shadowRoot.activeElement !== this.input) this.input.focus();
+			});
 			const style = document.createElement("style");
 			style.textContent = `
       :host([hidden]:not([hidden="until-found" i])) { display: none; }
@@ -3111,6 +3189,7 @@
 				this._id = newValue || uid("au-input-");
 				this.input.id = this._id;
 				this.labelEl.htmlFor = this._id;
+				this._syncReferenceTarget();
 			} else if ([
 				"aria-label",
 				"aria-labelledby",
@@ -3329,12 +3408,20 @@
 		}
 		_syncAccessibleReferences() {
 			if (!this.input) return;
+			const hasOwnLabel = !!this.getAttribute("label");
 			forwardAria(this, this.input, {
 				explicit: this.getAttribute("aria-label"),
-				hasOwnLabel: !!this.getAttribute("label"),
+				hasOwnLabel,
 				mirrorPrefix: "au-input-"
 			});
+			if (hasOwnLabel && this._usesReferenceTarget() && !this.getAttribute("aria-label") && !idRefs(this, "aria-labelledby").length && "ariaLabelledByElements" in this.input) this.input.ariaLabelledByElements = [this.labelEl];
 			this.labelEl.hidden = !this.labelEl.textContent;
+		}
+		_usesReferenceTarget() {
+			return "referenceTarget" in this.shadowRoot;
+		}
+		_syncReferenceTarget() {
+			if (this._usesReferenceTarget()) this.shadowRoot.referenceTarget = this._id;
 		}
 		_updateColorCode() {
 			if (this.input.type === "color") {
@@ -3453,7 +3540,7 @@
 		}
 		disconnectedCallback() {
 			cancelAnimationFrame(this._renderFrame);
-			cancelAnimationFrame(this._announceFrame);
+			this._cancelAnnouncement();
 			this._updatePending = false;
 		}
 		attributeChangedCallback(name, oldValue, newValue) {
@@ -3878,6 +3965,10 @@
 			for (const key of this._nodes.keys()) if (!this._usedNodes.has(key)) this._nodes.delete(key);
 			if (focused && this.isConnected && (!focused.isConnected || focused.disabled || this.shadowRoot.activeElement !== focused)) (focused.isConnected && !focused.disabled ? focused : list.querySelector("[aria-current=\"page\"]") || list.querySelector("button:not(:disabled)") || nav).focus({ preventScroll: true });
 		}
+		_cancelAnnouncement() {
+			if (this._announceFrame) this._announceView.cancelAnimationFrame(this._announceFrame);
+			this._announceFrame = 0;
+		}
 		_goto(page) {
 			if (!Number.isSafeInteger(page)) return;
 			if (page < 1) page = 1;
@@ -3892,9 +3983,12 @@
 			this.announce(this.formatText(this.texts.pageAnnouncement, { page: this.currentPage }));
 		}
 		announce(message) {
-			cancelAnimationFrame(this._announceFrame);
+			this._cancelAnnouncement();
 			while (this.liveRegion.firstChild) this.liveRegion.removeChild(this.liveRegion.firstChild);
-			this._announceFrame = requestAnimationFrame(() => {
+			this._announceView = viewOf(this);
+			this._announceFrame = this._announceView.requestAnimationFrame(() => {
+				this._announceFrame = 0;
+				if (ariaNotifyPolite(this._nodes.get("nav") || this, message)) return;
 				const span = document.createElement("span");
 				span.textContent = message;
 				this.liveRegion.appendChild(span);
@@ -5198,6 +5292,20 @@
   ::slotted(.au-tab-panel[aria-hidden="false"]) {
     display: block;
   }
+  /* An unselected panel is hidden="until-found" where supported, so find-in-page
+     can reach it. It must keep a box for that; this collapses the box, and
+     !important lets it win over page styles on .au-tab-panel. */
+  ::slotted(.au-tab-panel[hidden="until-found" i]) {
+    display: block !important;
+    block-size: 0 !important;
+    min-block-size: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+  }
   ::slotted(.au-tab-panel:focus-visible) {
     outline: 2px solid var(--au-tabs-focus-shadow-color, oklch(0.45 0.15 260));
     outline-offset: -2px;
@@ -5238,7 +5346,7 @@
 		return `<div class="au-tabs"><style>${tabsStyles}</style>${selectedChild ? `<style data-preselect>::slotted(.au-tab-panel:nth-child(${selectedChild})) { display: block; }</style>` : ""}<ul role="tablist" class="au-tablist" tabindex="-1" aria-orientation="horizontal"${label ? ` aria-label="${escapeHTML(label)}"` : ""}>${items}</ul><slot name="panel"></slot></div>`;
 	}
 	// src/components/tabs.js
-	var AuTabs = class extends HTMLElement {
+	var AuTabs = class AuTabs extends HTMLElement {
 		static get observedAttributes() {
 			return [
 				"data-text-tab",
@@ -5256,6 +5364,7 @@
 			this._selectedIndex = -1;
 			this._entries = /* @__PURE__ */ new Map();
 			this._nextTabId = 1;
+			this._revealing = /* @__PURE__ */ new Set();
 			setupShadow(this, () => renderTabs(), (root, adopted) => {
 				this.container = root.querySelector(".au-tabs");
 				this.tabsList = root.querySelector("ul.au-tablist");
@@ -5362,6 +5471,8 @@
 					};
 					button.addEventListener("click", () => this._selectTab(this._panels.indexOf(panel)));
 					button.addEventListener("keydown", (event) => this._onKeydown(event, this._panels.indexOf(panel)));
+					entry.onBeforeMatch = () => this._reveal(panel);
+					panel.addEventListener("beforematch", entry.onBeforeMatch);
 				}
 				if (!panel.id) this._writePanel(entry, "id", "panel-" + uid());
 				const label = tabLabel(panel.getAttribute("label"), this.getAttribute("data-text-tab"), index);
@@ -5381,6 +5492,8 @@
 				entries.set(panel, entry);
 			}
 			for (const [panel, entry] of this._entries) if (!entries.has(panel)) {
+				panel.removeEventListener("beforematch", entry.onBeforeMatch);
+				if (this._revealing.delete(panel)) this._absorbReveal(entry);
 				this._releasePanel(entry);
 				entry.li.remove();
 			}
@@ -5411,8 +5524,10 @@
 				entry.button.tabIndex = selected ? 0 : -1;
 				entry.li.classList.toggle("au-tablist-item--selected", selected);
 				this._writePanel(entry, "aria-hidden", String(!selected));
-				this._writePanel(entry, "hidden", selected ? null : "");
-				this._writePanel(entry, "inert", selected ? null : "");
+				if (this._revealing.has(panel)) {} else if (selected) this._writePanel(entry, "hidden", null);
+				else if (AuTabs.supportsUntilFound) this._writePanel(entry, "hidden", "until-found");
+				else this._writePanel(entry, "hidden", "");
+				this._writePanel(entry, "inert", selected || AuTabs.supportsUntilFound ? null : "");
 				const currentTabindex = panel.getAttribute("tabindex");
 				const originalTabindex = entry.written.has("tabindex") && currentTabindex === entry.written.get("tabindex") ? entry.originals.get("tabindex") : currentTabindex;
 				this._writePanel(entry, "tabindex", selected ? originalTabindex ?? "0" : "-1");
@@ -5428,14 +5543,36 @@
 			if ("ariaLabelledByElements" in this.tabsList) this.tabsList.ariaLabelledByElements = labels;
 			else if (!explicit && labels.length) this.tabsList.setAttribute("aria-label", labels.map((element) => element.getAttribute("aria-label") || element.textContent).join(" ").trim());
 		}
-		_selectTab(index, { focus = true, emit = true } = {}) {
+		_reveal(panel) {
+			const index = this._panels.indexOf(panel);
+			if (index < 0) return;
+			this._revealing.add(panel);
+			this._selectTab(index, {
+				focus: false,
+				reveal: true
+			});
+			setTimeout(() => this._settleReveal(panel));
+		}
+		_absorbReveal(entry) {
+			const current = entry.panel.getAttribute("hidden"), written = entry.written.get("hidden");
+			if (current === null && written !== null) entry.written.set("hidden", null);
+			else if (current !== written) return false;
+			return true;
+		}
+		_settleReveal(panel) {
+			if (!this._revealing.delete(panel)) return;
+			const entry = this._entries.get(panel);
+			if (!entry || !this._absorbReveal(entry)) return;
+			this._syncSelection();
+		}
+		_selectTab(index, { focus = true, emit = true, reveal = false } = {}) {
 			if (!Number.isInteger(index) || index < 0 || index >= this._tabs.length) return;
 			const changed = this._selectedIndex !== index;
 			const focusWasInPanel = this._focusInPanel && this._focusInPanel !== this._panels[index];
 			this._selectedIndex = index;
 			this._selectedPanel = this._panels[index];
 			this._syncSelection();
-			if (focus || focusWasInPanel || this._tabs.includes(this.shadowRoot.activeElement)) this._tabs[index].focus();
+			if (focus || focusWasInPanel || this._tabs.includes(this.shadowRoot.activeElement)) this._tabs[index].focus({ preventScroll: reveal });
 			if (changed && emit) this.dispatchEvent(new CustomEvent("au-tab-change", {
 				bubbles: true,
 				composed: true,
@@ -5469,6 +5606,7 @@
 			event.preventDefault();
 			this._selectTab(next);
 		}
+		static supportsUntilFound = typeof HTMLElement !== "undefined" && "onbeforematch" in HTMLElement.prototype;
 		get selectedIndex() {
 			return this._selectedIndex;
 		}

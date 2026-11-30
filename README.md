@@ -65,7 +65,7 @@ Upgrading from 2.x? See [UPGRADING.md](UPGRADING.md).
 | `<au-accordion>` | Expandable content panels with exclusive-mode support |
 | `<au-breadcrumbs>` | Landmark navigation with JSON-driven items |
 | `<au-card>` | Flexible content container with named slots |
-| `<au-carousel>` | Accessible carousel: one pagination button per slide (named and positioned), responsive slides-per-view via `@container`, roving keyboard focus, and a polite live region |
+| `<au-carousel>` | Accessible carousel: one pagination button per slide (named and positioned), responsive slides-per-view via `@container`, roving keyboard focus, and slide-change announcements (`ariaNotify()` with a polite live region fallback) |
 | `<au-checkbox>` | Form-associated checkbox with customizable checkmark |
 | `<au-dropdown>` | Popover-based menu with keyboard navigation |
 | `<au-file-upload>` | Drag-and-drop file picker with preview, validation, and form integration |
@@ -723,6 +723,12 @@ Without Popover it expands an inline menu in document flow; this preserves actio
 and keyboard access but does not escape clipping ancestors or provide top-layer
 overlay behavior. This fallback still requires the kit's Web Component and CSS
 capabilities; it is not a polyfill for arbitrary legacy browsers.
+
+Clicking a `<label for>` that points at `au-input` focuses its inner input
+(checked in Chrome and Firefox). Where shadow-root reference targets are
+supported (Chrome/Edge 152+), the label also names and activates the input
+natively. Elsewhere the forwarded label text names it and a click only moves
+focus, so a label for `type="file"` or `type="color"` does not open the picker.
 
 Accordion panels show/hide immediately, without `calc-size()` or a delayed
 display transition. Reduced-motion preferences disable the remaining header/icon

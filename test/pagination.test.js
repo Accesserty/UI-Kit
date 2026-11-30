@@ -1,6 +1,7 @@
 // Tests run in the Web Test Runner environment
 import '../src/components/pagination.js';
 import { html, fixture, expect, nextFrame } from '@open-wc/testing';
+import { recordAriaNotify, recordLiveText, withoutAriaNotify, throwingAriaNotify, spyFrames } from './support/aria-notify.js';
 
 describe('AuPagination Web Component', () => {
   it('provides a confirm button for jump and emits au-page-change on click', async () => {
@@ -58,7 +59,7 @@ describe('AuPagination Web Component', () => {
     expect(postSpan.textContent).to.equal(el.texts.totalItemsSuffix);
   });
 
-  it('supports localized accessibility labels and page announcements', async () => {
+  it('supports localized accessibility labels and page announcements', async function () {
     const el = await fixture(html`
       <au-pagination
         data-total="50"
@@ -76,10 +77,63 @@ describe('AuPagination Web Component', () => {
     expect(hiddenLabel.textContent).to.equal('每頁顯示筆數');
 
     const pageTwoButton = el.shadowRoot.querySelectorAll('.pagination-buttons li button')[3];
-    pageTwoButton.click();
-    await nextFrame();
-    await nextFrame();
-    expect(el.liveRegion.textContent).to.include('目前第 2 頁');
+    const calls = recordAriaNotify(this);
+    try {
+      pageTwoButton.click();
+      await nextFrame();
+      await nextFrame();
+    } finally { calls.restore(); }
+    expect(calls.map(c => [c.target, c.message, c.options])).to.deep.equal([[nav, '目前第 2 頁', { priority: 'normal' }]]);
+    expect(el.liveRegion.textContent).to.equal('');
+
+    const restore = withoutAriaNotify();
+    try {
+      el.shadowRoot.querySelector('[data-control="next"]').click();
+      await nextFrame();
+    } finally { restore(); }
+    expect(el.liveRegion.textContent).to.equal('目前第 3 頁');
+    expect(el.liveRegion.getAttribute('aria-live')).to.equal('polite');
+  });
+
+  it('falls back to the live region when ariaNotify throws', async () => {
+    const el = await fixture(html`<au-pagination data-total="50"></au-pagination>`);
+    const restore = throwingAriaNotify();
+    try { el._goto(4); await nextFrame(); } finally { restore(); }
+    expect(el.liveRegion.textContent).to.equal('Page 4');
+  });
+
+  it('speaks through the live region when moved into a frame that blocks aria-notify', async function () {
+    if (!document.featurePolicy?.features().includes('aria-notify')) this.skip();
+    const frameEl = document.createElement('iframe');
+    frameEl.setAttribute('allow', "aria-notify 'none'");
+    document.body.append(frameEl);
+    await new Promise(r => setTimeout(r));
+    const el = await fixture(html`<au-pagination data-total="50"></au-pagination>`);
+    const calls = recordAriaNotify();
+    try {
+      frameEl.contentDocument.body.append(el); await nextFrame();
+      el._goto(2); await nextFrame();
+    } finally { calls.restore(); el.remove(); frameEl.remove(); }
+    expect(calls).to.deep.equal([]);
+    expect(el.liveRegion.textContent).to.equal('Page 2');
+  });
+
+  it('schedules and cancels its announcement on the window it is shown in', async () => {
+    const frameEl = document.createElement('iframe');
+    document.body.append(frameEl);
+    await new Promise(r => setTimeout(r));
+    const el = await fixture(html`<au-pagination data-total="50"></au-pagination>`);
+    frameEl.contentDocument.body.append(el); await nextFrame();
+    const used = spyFrames(frameEl.contentWindow);
+    try { el._goto(2); el.remove(); } finally { used.restore(); frameEl.remove(); }
+    expect(used).to.include.members(['request', 'cancel']);
+  });
+
+  it('drops a pending announcement when disconnected before the frame', async () => {
+    const el = await fixture(html`<au-pagination data-total="50"></au-pagination>`);
+    const calls = recordAriaNotify();
+    try { el._goto(2); el.remove(); await nextFrame(); await nextFrame(); } finally { calls.restore(); }
+    expect(calls).to.deep.equal([]);
   });
 
   it('renders correct number of pagination buttons', async () => {
@@ -231,13 +285,19 @@ describe('AuPagination Web Component', () => {
     expect(el.shadowRoot.activeElement).to.equal(select);
   });
 
-  it('keeps navigation handlers current when total changes and coalesces announcements', async () => {
+  it('keeps navigation handlers current when total changes and coalesces announcements', async function () {
     const el = await fixture(html`<au-pagination data-total="40"></au-pagination>`);
     const last = el.shadowRoot.querySelector('[data-control="last"]');
     el.total = 100; await nextFrame(); last.click(); await nextFrame();
     expect(el.currentPage).to.equal(10);
-    el._goto(2); el._goto(3); await nextFrame();
-    expect(el.liveRegion.textContent).to.equal('Page 3');
+    const calls = recordAriaNotify(this);
+    const live = recordLiveText(el.liveRegion);
+    try { el._goto(2); el._goto(3); await nextFrame(); } finally { calls.restore(); live.stop(); }
+    expect(calls.map(c => c.message)).to.deep.equal(['Page 3']);
+    expect(live).to.deep.equal([]);
+    const restore = withoutAriaNotify();
+    try { el._goto(4); el._goto(5); await nextFrame(); } finally { restore(); }
+    expect(el.liveRegion.textContent).to.equal('Page 5');
     expect(el.liveRegion.children.length).to.equal(1);
   });
 

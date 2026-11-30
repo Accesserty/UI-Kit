@@ -1,4 +1,4 @@
-/*! Accesserty UI Kit v3.0.3 */
+/*! Accesserty UI Kit v3.0.4 */
 import { defineNuxtPlugin } from '#app';
 import './accesserty-ui-kit.js';
 

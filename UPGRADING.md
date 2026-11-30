@@ -111,6 +111,27 @@ matters if your code read those internal ids.
   own visible label next to a `label` attribute, remove one of them, or switch to
   `aria-labelledby` pointing at yours. `aria-label` alone still draws nothing.
 
+## Changed behavior in 3.0.4
+
+- **au-input focus delegation:** the shadow root now delegates focus, as
+  au-textarea, au-checkbox, au-switch and au-radio already did. A
+  `<label for>` pointing at au-input now focuses its inner input. In
+  Chrome/Edge 152+ the shadow root's `referenceTarget` is the inner input, and
+  an outside label names and activates it natively.
+- **Name order without element references:** in engines without
+  `ariaLabelledByElements`, a resolved `aria-labelledby` on au-input,
+  au-textarea, au-checkbox, au-switch or au-radio-group now outranks
+  `aria-label`, as it already did elsewhere. Before, `aria-label` won there.
+- **Carousel and pagination announcements:** where `ariaNotify()` is
+  available and allowed, slide and page changes use it and the component's live
+  region stays empty. Tests that read the live region text need to accept
+  either channel.
+- **Tabs and find-in-page:** where `hidden="until-found"` is supported,
+  unselected panels carry `hidden="until-found"` instead of `hidden` plus
+  `inert`, so `panel.hidden` reads `"until-found"`. A find-in-page match, text
+  fragment or `#id` link inside a panel selects its tab and emits
+  `au-tab-change`.
+
 ## Steps
 
 1. Replace copied distribution files. Framework users need the whole `dist/`

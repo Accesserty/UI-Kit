@@ -23,11 +23,15 @@ const fileBase=pathToFileURL(join(root,fixture)).href;
 const httpBase=`http://127.0.0.1:${server.address().port}/${fixture}`;
 // ES module sources do not load from file:// URLs; the bundles are checked both ways.
 const urls=[fileBase,httpBase].flatMap(base=>['source','bundle','min'].map(mode=>base+'?mode='+mode)).filter(url=>!(url.startsWith('file:')&&url.endsWith('mode=source')));
-const setup=()=>{const el=document.getElementById('pager');window.pageEvents=[];el.addEventListener('au-page-change',e=>pageEvents.push(e.detail));window.nextNode=el.shadowRoot.querySelector('[data-control=next]');nextNode.focus();};
+// Wrap a real ariaNotify (calls still reach the browser) so the boundary check
+// knows which channel spoke. Expect ariaNotify only where the component would
+// choose it (method present, not ChromeOS, no detectable blocking policy) and
+// the real call did not throw; otherwise expect the live region.
+const setup=()=>{const el=document.getElementById('pager');window.notified=null;window.notifyThrew=false;const real=Element.prototype.ariaNotify;const crOS=/\bCrOS\b/.test(navigator.userAgent)||navigator.userAgentData?.platform==='Chrome OS';const blocked=(()=>{/* same rule as src/core/announce.js policyBlocks() */const policy=document.permissionsPolicy||document.featurePolicy;if(!policy||typeof policy.allowsFeature!=='function')return false;if(typeof policy.features==='function'){let known;try{known=policy.features();}catch{return false;}if(!Array.isArray(known)||!known.includes('aria-notify'))return false;}try{return !policy.allowsFeature('aria-notify');}catch{return false;}})();if(typeof real==='function'&&!crOS&&!blocked){window.notified=[];Element.prototype.ariaNotify=function(message,options){try{real.call(this,message,options);}catch(error){notifyThrew=true;throw error;}notified.push(message);};}window.pageEvents=[];el.addEventListener('au-page-change',e=>pageEvents.push(e.detail));window.nextNode=el.shadowRoot.querySelector('[data-control=next]');nextNode.focus();};
 const stable=()=>{const el=document.getElementById('pager');return el.currentPage===2&&el.shadowRoot.activeElement===window.nextNode&&JSON.stringify(window.pageEvents)==='[2]';};
 const translate=()=>document.getElementById('pager').setAttribute('data-text-next','下一頁');
 const translated=()=>window.nextNode.textContent==='下一頁'&&document.getElementById('pager').shadowRoot.activeElement===window.nextNode;
-const boundary=()=>{const el=document.getElementById('pager');return el.currentPage===3&&el.shadowRoot.activeElement?.getAttribute('aria-current')==='page'&&el.liveRegion.textContent==='Page 3';};
+const boundary=()=>{const el=document.getElementById('pager');return el.currentPage===3&&el.shadowRoot.activeElement?.getAttribute('aria-current')==='page'&&(window.notified&&!window.notifyThrew?JSON.stringify(window.notified)==='["Page 2","Page 3"]'&&el.liveRegion.textContent==='':el.liveRegion.textContent==='Page 3');};
 try {
   if(browsers.includes('chrome')) {
   const browser=await chromium.launch({channel:'chrome',headless:true});

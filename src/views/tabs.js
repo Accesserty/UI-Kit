@@ -131,6 +131,20 @@ export const tabsStyles = `
   ::slotted(.au-tab-panel[aria-hidden="false"]) {
     display: block;
   }
+  /* An unselected panel is hidden="until-found" where supported, so find-in-page
+     can reach it. It must keep a box for that; this collapses the box, and
+     !important lets it win over page styles on .au-tab-panel. */
+  ::slotted(.au-tab-panel[hidden="until-found" i]) {
+    display: block !important;
+    block-size: 0 !important;
+    min-block-size: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+  }
   ::slotted(.au-tab-panel:focus-visible) {
     outline: 2px solid var(--au-tabs-focus-shadow-color, oklch(0.45 0.15 260));
     outline-offset: -2px;

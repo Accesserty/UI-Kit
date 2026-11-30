@@ -117,6 +117,9 @@ client-only registration. These are not screen-reader results.
 - **Content model:** each direct child element is one slide (author-defined native HTML); one
   pagination button per slide, named + positioned; responsive slides-per-view via @container
 - **Properties:** current (getter/setter)
+- **Announcements:** slide changes use `ariaNotify()` (normal priority) when the browser accepts
+  it, otherwise the polite live region; changes within one animation frame announce once, for the
+  slide current at that frame
 
 current is a zero-based DOM property, not an attribute; numeric strings/fractions normalize to a
 bounded integer, invalid/non-finite inputs become 0, empty is -1. Pre-definition property
@@ -224,6 +227,9 @@ slides remain readable/tabbable; there is no autoplay or tabpanel model.
   data-text-total-items-suffix, data-text-per, data-text-first, data-text-prev, data-text-next,
   data-text-last, data-text-go, data-text-goto, data-text-pagination-label, data-text-page-size,
   data-text-page-announcement (`{page}`)
+- **Announcements:** page changes use `ariaNotify()` (normal priority) on the navigation element
+  when the browser accepts it, otherwise the polite `role="status"` live region; changes within
+  one animation frame announce once
 - **Properties:** pageSizeOptions (getter/setter), layout (getter/setter), totalPages (getter),
   pagers (getter)
 - **Events:** au-page-change (detail: page number), au-page-size-change (detail: size)
@@ -290,6 +296,11 @@ attached as described in "Form validation and error messages".
   data-text-badge-label-prefix
 - **Properties:** selectedIndex (getter/setter)
 - **Events:** au-tab-change (detail: { index, label })
+- **Unselected panels:** hidden="until-found" where supported (detected through onbeforematch), so
+  find-in-page, text-fragment links and #id links select that tab and emit au-tab-change. Focus
+  outside the tabs is not moved; focus on a tab or in the old panel moves to the new tab without
+  scrolling. The component collapses their box even if page CSS gives .au-tab-panel padding, a
+  border or a shadow. Elsewhere unselected panels are hidden and inert, and find-in-page skips them.
 - **SSR:** the declarative Shadow DOM injector renders the tab list with the `selected-index` tab
   selected and only its panel shown; the component adopts that root in the browser
 - **Form-associated:** No
@@ -360,12 +371,14 @@ not every table entry in every integration. Known speech limits follow the table
 
 | Component | Role | Accessible name from | Forwarded from the host | `focus()` goes to |
 |---|---|---|---|---|
-| au-input | textbox (the inner `<input>`; type-specific, e.g. email field) | `label`, else `aria-label` / `aria-labelledby` on the host, else a `<label for>` pointing at the host | `required` (exposed as required), `aria-describedby` (description), `aria-invalid` | the inner input |
+| au-input | textbox (the inner `<input>`; type-specific, e.g. email field) | `aria-labelledby`, else `aria-label` on the host, else `label`, else a `<label for>` pointing at the host | `required` (exposed as required), `aria-describedby` (description), `aria-invalid` | the inner input |
 | au-textarea | textbox, multi-line (the inner `<textarea>`) | same as au-input | same as au-input | the inner textarea |
 | au-checkbox | checkbox | the element's text, or `label` | `aria-describedby`, `aria-invalid`; `required` affects validity only (ARIA has no required state for checkboxes) | the inner checkbox |
 | au-switch | switch | the element's text, or `label` | `aria-describedby`, `aria-invalid` | the inner input |
 | au-radio-group | radiogroup; each au-radio is a radio named by its text or `label` | `aria-labelledby`, else `aria-label`, else `label` on au-radio-group (`label` is also drawn as the visible group label since 3.0.3) | `required` (on the group), `aria-describedby` (on the group), `aria-invalid` (on the group and every radio) | the radio in the tab order (the selected one, else the first enabled one) |
 
+- `ariaNotify()` (au-carousel, au-pagination): used only when the method exists, the component is connected, the browser is not ChromeOS (the method exists there but is never spoken) and the Permissions Policy of the document the component is in does not block `aria-notify`. Otherwise, or if the call throws, the live region is used instead. The live region stays in the shadow root either way, empty while ariaNotify is used. This picks a channel; it cannot confirm speech. On macOS, VoiceOver can drop an announcement when another accessibility event fires at the same moment, and a policy the page cannot query is treated as allowing the call.
+- `<label for>` pointing at au-input: a single click on the label focuses the inner input, even when the clear button had focus (checked in Chrome and Firefox; Safari not yet). Where the browser supports shadow-root reference targets (Chrome/Edge 152+; Firefox and Safari only behind flags), the host's shadow root sets `referenceTarget` to the inner input, which shares the host's `id`, so the label names and activates the input as it would a native input. Elsewhere the label text is forwarded, and a click only moves focus: a label for `type="file"` or `type="color"` does not open the picker, and the repeat clicks of a double or triple click (which select the label's text) leave focus where it is, as Chrome and Firefox do for native inputs. Either way `aria-labelledby` and `aria-label` on the host come first, and the component's own `label` wins over a `<label for>`. A `referenceTarget` only redirects references that point at the host; `aria-labelledby` and `aria-describedby` set on the host are still forwarded.
 - `aria-invalid` (since 3.0.2): when the host has no `aria-invalid`, the inner controls get `aria-invalid="false"`. Without it, Safari+VoiceOver announces every empty required field as "invalid data" as soon as the page loads, because WebKit maps native validity to the invalid state. Set `aria-invalid="true"` on the host when you show an error and remove it when the error is fixed. A failed browser-validated submit still announces the browser's validation message.
 - Known limitation: the host keeps the `aria-describedby` and `aria-invalid` attributes you set, and a form-associated host reports its validity, so the host is also exposed as a generic element with the same description and invalid state. Safari+VoiceOver reads the description twice for au-textarea and au-checkbox (once on the control, once on the surrounding group).
 

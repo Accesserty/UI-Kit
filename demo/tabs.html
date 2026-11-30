@@ -160,7 +160,10 @@ document.querySelector('au-tabs').addEventListener('au-tab-change', (e) => {
       <h2>Keyboard and framework integration</h2>
       <p>Left/Right select visually adjacent tabs with wrapping, mirrored in RTL; Home/End select the first/last tab.
         Up/Down keep normal page scrolling. Tab follows the native sequence into the active panel and
-        its content; inactive panels are hidden and inert. Panels receive a default Tab stop; an explicit
+        its content; inactive panels are out of the Tab order. Where the browser supports
+        <code>hidden="until-found"</code>, find-in-page, text-fragment links and <code>#id</code> links can still
+        reach an inactive panel: the component selects its tab and sends <code>au-tab-change</code>; elsewhere inactive
+        panels are hidden and inert. Panels receive a default Tab stop; an explicit
         consumer tabindex overrides it. Empty groups use the named tab list as a focus fallback after removal.</p>
       <p>Only use this automatic-activation pattern when panel content is already available without a noticeable delay.
         This component does not implement vertical tabs, delayed/manual activation, or closable-tab commands.</p>

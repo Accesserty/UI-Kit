@@ -105,6 +105,7 @@ jobs:
       - run: pnpm run test:dropdown:chrome
       - run: node test/browser/tree.mjs chrome
       - run: node test/browser/accordion.mjs chrome
+      - run: node test/browser/tabs.mjs chrome
       - run: node test/browser/declarative.mjs chrome
       - run: node test/browser/breadcrumbs-html.mjs chrome
       - run: node test/browser/card.mjs chrome

@@ -32,10 +32,133 @@ describe('AuTabs with <div class="au-tab-panel">', () => {
     expect(panel.hasAttribute('aria-hidden')).to.be.false;expect(panel.hasAttribute('role')).to.be.false;
   });
 
-  it('makes inactive panels inert and gives plain-text panels a native Tab stop', async () => {
-    const el=await fixture(html`<au-tabs><div class="au-tab-panel" slot="panel">One</div><div class="au-tab-panel" slot="panel"><button>Other</button></div></au-tabs>`);
+  it('keeps inactive panels searchable (until-found) or inert, and gives plain-text panels a native Tab stop', async () => {
+    const el=await fixture(html`<div><style>.au-tab-panel{padding:2rem;border:3px solid red;margin:1rem;box-shadow:0 0 0 4px red;outline:2px solid red}</style><au-tabs><div class="au-tab-panel" slot="panel">One</div><div class="au-tab-panel" slot="panel"><button>Other</button></div></au-tabs></div>`).then(box=>box.querySelector('au-tabs'));
+    const Tabs=customElements.get('au-tabs'),untilFound=Tabs.supportsUntilFound,panel=el.lastElementChild;
+    expect(untilFound).to.equal('onbeforematch' in HTMLElement.prototype);
     expect(el.firstElementChild.tabIndex).to.equal(0);
-    expect(el.lastElementChild.hidden).to.be.true;expect(el.lastElementChild.inert).to.be.true;
+    expect(panel.getAttribute('hidden')).to.equal(untilFound?'until-found':'');
+    expect(panel.inert).to.equal(!untilFound);
+    if(untilFound){
+      // The collapsed box must not show the page's padding, border, margin, outline or shadow.
+      const style=getComputedStyle(panel);
+      expect(panel.getBoundingClientRect().height).to.equal(0);
+      expect(style.display).to.equal('block');
+      expect([style.borderTopWidth,style.paddingTop,style.marginTop,style.outlineStyle,style.boxShadow]).to.deep.equal(['0px','0px','0px','none','none']);
+    }
+  });
+
+  const twoPanels=()=>fixture(html`<au-tabs><div class="au-tab-panel" slot="panel" label="One"><button>In one</button></div><div class="au-tab-panel" slot="panel" label="Two">Needle</div></au-tabs>`);
+  const settle=()=>new Promise(resolve=>setTimeout(resolve));
+  // A real reveal: the browser fires beforematch, then removes hidden itself.
+  const browserReveal=panel=>{panel.dispatchEvent(new Event('beforematch'));panel.removeAttribute('hidden');};
+
+  it('selects the tab whose panel the browser reveals for find-in-page, and announces it', async () => {
+    const el=await twoPanels(),[first,second]=el.querySelectorAll('.au-tab-panel'),tabs=el.shadowRoot.querySelectorAll('[role=tab]');
+    const changes=[];el.addEventListener('au-tab-change',event=>changes.push(event.detail));
+    let duringEvent;
+    second.addEventListener('beforematch',()=>queueMicrotask(()=>{duringEvent=second.getAttribute('hidden');}));
+    second.dispatchEvent(new Event('beforematch'));
+    // hidden is left for the browser to remove; the component does not touch it during the event.
+    expect(second.getAttribute('hidden')).to.equal(customElements.get('au-tabs').supportsUntilFound?'until-found':'');
+    expect(el.selectedIndex).to.equal(1);
+    expect(tabs[1].getAttribute('aria-selected')).to.equal('true');
+    expect(second.getAttribute('aria-hidden')).to.equal('false');
+    expect(changes).to.deep.equal([{index:1,label:'Two'}]);
+    await settle();
+    expect(duringEvent).to.not.equal(null);
+    // A synthetic event leaves hidden in place; the component clears its own value afterwards.
+    expect(second.hasAttribute('hidden')).to.be.false;
+    expect(first.hasAttribute('hidden')).to.be.true;
+    expect(el.shadowRoot.activeElement).to.equal(null,'find-in-page does not move focus that is outside the tabs');
+  });
+
+  it('keeps ownership after the browser removes hidden, so later selection hides the panel again', async () => {
+    const el=await twoPanels(),second=el.lastElementChild;
+    browserReveal(second);await settle();
+    expect(second.hasAttribute('hidden')).to.be.false;
+    el.selectedIndex=0;
+    expect(second.hasAttribute('hidden')).to.be.true;
+    el.lastElementChild.remove();await nextFrame();
+    expect(second.hasAttribute('hidden')).to.be.false;expect(second.hasAttribute('aria-hidden')).to.be.false;
+  });
+
+  it('leaves a consumer hidden value set after the reveal', async () => {
+    const el=await twoPanels(),second=el.lastElementChild;
+    browserReveal(second);second.hidden=true;await settle();
+    expect(second.getAttribute('hidden')).to.equal('');
+  });
+
+  it('follows a change handler that selects another tab during the reveal', async () => {
+    const el=await twoPanels(),second=el.lastElementChild;
+    el.addEventListener('au-tab-change',()=>{el.selectedIndex=0;},{once:true});
+    browserReveal(second);await settle();
+    expect(el.selectedIndex).to.equal(0);
+    expect(second.getAttribute('aria-hidden')).to.equal('true');
+    expect(second.getAttribute('hidden')).to.equal(customElements.get('au-tabs').supportsUntilFound?'until-found':'');
+  });
+
+  it('restores the attributes of a panel a change handler removes during the reveal', async () => {
+    const el=await twoPanels(),second=el.lastElementChild;
+    el.addEventListener('au-tab-change',()=>second.remove(),{once:true});
+    second.dispatchEvent(new Event('beforematch'));await settle();await nextFrame();
+    expect(second.hasAttribute('hidden')).to.be.false;expect(second.hasAttribute('role')).to.be.false;
+    expect(el.selectedIndex).to.equal(0);
+  });
+
+  it('moves focus that was on a tab or in the old panel to the new tab without scrolling', async () => {
+    for(const start of ['tab','panel']){
+      const el=await twoPanels(),tabs=el.shadowRoot.querySelectorAll('[role=tab]');
+      if(start==='tab')tabs[0].focus();else el.querySelector('button').focus();
+      const options=[];const original=tabs[1].focus;tabs[1].focus=function(o){options.push(o);return original.call(this,o);};
+      el.lastElementChild.dispatchEvent(new Event('beforematch'));
+      expect(el.shadowRoot.activeElement).to.equal(tabs[1]);
+      expect(options).to.deep.equal([{preventScroll:true}]);
+    }
+  });
+
+  it('leaves hidden alone for every beforematch listener, not only its own', async () => {
+    const el=await twoPanels(),second=el.lastElementChild,before=second.getAttribute('hidden');
+    // A page listener later in the same dispatch re-syncs the selection.
+    let during;
+    el.addEventListener('beforematch',()=>{el.selectedIndex=el.selectedIndex;during=second.getAttribute('hidden');});
+    second.dispatchEvent(new Event('beforematch',{bubbles:true}));
+    expect(during).to.equal(before);
+    expect(second.getAttribute('hidden')).to.equal(before);
+    await settle();
+    expect(second.hasAttribute('hidden')).to.be.false;
+  });
+
+  it('restores an original hidden value when the panel is re-synced or removed before the reveal settles', async () => {
+    for(const step of ['resync','remove']){
+      const el=await fixture(html`<au-tabs><div class="au-tab-panel" slot="panel">One</div><div class="au-tab-panel" slot="panel" hidden>Two</div></au-tabs>`);
+      const second=el.lastElementChild;
+      browserReveal(second);
+      if(step==='resync')el.selectedIndex=0;
+      second.remove();await nextFrame();await settle();
+      expect(second.getAttribute('hidden')).to.equal('',step);
+      expect(second.hasAttribute('aria-hidden')).to.be.false;
+    }
+  });
+
+  it('falls back to hidden + inert where until-found is unsupported', async () => {
+    const Tabs=customElements.get('au-tabs'),saved=Tabs.supportsUntilFound;
+    Tabs.supportsUntilFound=false;
+    try{
+      const el=await fixture(html`<au-tabs><div class="au-tab-panel" slot="panel">One</div><div class="au-tab-panel" slot="panel">Two</div></au-tabs>`);
+      expect(el.lastElementChild.getAttribute('hidden')).to.equal('');
+      expect(el.lastElementChild.inert).to.be.true;
+      expect(getComputedStyle(el.lastElementChild).display).to.equal('none');
+    }finally{Tabs.supportsUntilFound=saved;}
+  });
+
+  it('stops listening for beforematch on a removed panel and restores its attributes', async () => {
+    const el=await fixture(html`<au-tabs><div class="au-tab-panel" slot="panel">One</div><div class="au-tab-panel" slot="panel">Two</div></au-tabs>`);
+    const panel=el.lastElementChild;panel.remove();await nextFrame();
+    expect(panel.hasAttribute('hidden')).to.be.false;expect(panel.hasAttribute('inert')).to.be.false;
+    let revealed=false;el._reveal=()=>{revealed=true;};
+    panel.dispatchEvent(new Event('beforematch'));
+    expect(revealed).to.be.false;expect(el.selectedIndex).to.equal(0);
   });
 
   it('does not cancel vertical arrow scrolling in a horizontal tab list', async () => {

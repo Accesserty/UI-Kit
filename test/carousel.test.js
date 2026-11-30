@@ -1,7 +1,10 @@
 import { fixture, expect } from '@open-wc/testing';
 import '../src/components/carousel.js';
+import { recordAriaNotify, recordLiveText, withoutAriaNotify, throwingAriaNotify, spyFrames } from './support/aria-notify.js';
 
 const tick = () => new Promise((r) => setTimeout(r));
+// Announcements are sent on the next animation frame.
+const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
 
 const slidesHtml = (n) =>
   Array.from(
@@ -184,25 +187,145 @@ describe('AuCarousel', () => {
     expect(detail).to.deep.equal({ index: 1, total: 3, title: 'Slide 2' });
   });
 
-  it('announces the current slide via the polite live region', async () => {
+  it('announces the current slide with ariaNotify and leaves the live region empty', async function () {
     const el = await mount(slidesHtml(3), {
       'data-live-template': '{title}, item {current} of {total}',
     });
-    await tick();
-    el.shadowRoot.querySelector('[data-carousel-next]').click();
-    await tick();
+    await frame();
+    const calls = recordAriaNotify(this);
+    const live = recordLiveText(el._live);
+    try {
+      el.shadowRoot.querySelector('[data-carousel-next]').click();
+      await frame();
+    } finally { calls.restore(); live.stop(); }
+    expect(calls.map(c => [c.target, c.message, c.options])).to.deep.equal([[el._wrapper, 'Slide 2, item 2 of 3', { priority: 'normal' }]]);
+    expect(live).to.deep.equal([]);
+  });
+
+  it('falls back to the polite live region without ariaNotify', async () => {
+    const el = await mount(slidesHtml(3), {
+      'data-live-template': '{title}, item {current} of {total}',
+    });
+    await frame();
+    const restore = withoutAriaNotify();
+    try {
+      el.shadowRoot.querySelector('[data-carousel-next]').click();
+      await frame();
+    } finally { restore(); }
     const live = el.shadowRoot.querySelector('.au-carousel-live');
     expect(live.getAttribute('aria-live')).to.equal('polite');
     expect(live.textContent).to.equal('Slide 2, item 2 of 3');
   });
 
-  it('announces an untitled slide by its positional name only once', async () => {
+  it('falls back to the live region when ariaNotify throws', async () => {
+    const el = await mount(slidesHtml(3));
+    await frame();
+    const restore = throwingAriaNotify();
+    try { el.slideTo(2); await frame(); } finally { restore(); }
+    expect(el._live.textContent).to.equal('Slide 3, item 3 of 3');
+  });
+
+  it('speaks once per frame, including changes queued as microtasks', async function () {
+    const el = await mount(slidesHtml(4));
+    await frame();
+    const calls = recordAriaNotify(this);
+    try {
+      el.slideTo(1); el.slideTo(2); el.slideTo(3); await frame();
+      el.current = 1;
+      queueMicrotask(() => { el.current = 0; });
+      queueMicrotask(() => { el.current = 2; });
+      await frame();
+    } finally { calls.restore(); }
+    expect(calls.map(c => c.message)).to.deep.equal(['Slide 4, item 4 of 4', 'Slide 3, item 3 of 4']);
+    const restore = withoutAriaNotify();
+    try { el.slideTo(0); el.slideTo(1); await frame(); } finally { restore(); }
+    expect(el._live.textContent).to.equal('Slide 2, item 2 of 4');
+  });
+
+  it('cancels a queued announcement when a dot takes focus or a dot change follows', async () => {
+    const el = await mount(slidesHtml(3));
+    await frame();
+    const calls = recordAriaNotify();
+    try {
+      el.current = 1; el._dots[1].focus(); await frame();
+      el._wrapper.focus(); el.current = 0; el._dots[0].focus();
+      el._dots[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await frame();
+    } finally { calls.restore(); }
+    expect(calls).to.deep.equal([]);
+    expect(el._live.textContent).to.equal('');
+  });
+
+  it('a dot change cancels an earlier queued announcement even if focus leaves before the frame', async () => {
+    const el = await mount(slidesHtml(3));
+    await frame();
+    for (const channel of ['ariaNotify', 'live region']) {
+      el.current = 0; el._wrapper.focus(); await frame();
+      const calls = channel === 'ariaNotify' ? recordAriaNotify() : null;
+      const restore = calls ? calls.restore : withoutAriaNotify();
+      const live = recordLiveText(el._live);
+      try {
+        el.current = 2;
+        el._dots[0].focus();
+        el._dots[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        el._wrapper.focus();
+        await frame();
+      } finally { restore(); live.stop(); }
+      expect(el.current, channel).to.equal(1);
+      if (calls) expect(calls, channel).to.deep.equal([]);
+      expect(live, channel).to.deep.equal([]);
+    }
+  });
+
+  it('drops a queued announcement when emptied or disconnected, even if reconnected in the same task', async () => {
+    const el = await mount(slidesHtml(3));
+    await frame();
+    const parent = el.parentNode;
+    const calls = recordAriaNotify();
+    const restore = () => calls.restore();
+    try {
+      el.current = 1; el.remove(); parent.append(el); await frame();
+      el.current = 2; el.remove(); await frame();
+      expect(el._live.textContent).to.equal('');
+      parent.append(el); await frame();
+      el.current = 0; el.replaceChildren(); await frame();
+    } finally { restore(); }
+    expect(calls).to.deep.equal([]);
+    expect(el._live.textContent).to.equal('');
+    const fallback = withoutAriaNotify();
+    el.innerHTML = slidesHtml(3); await frame();
+    const live = recordLiveText(el._live);
+    try {
+      el.current = 1; el.remove(); parent.append(el); await frame();
+      el.current = 2; el.replaceChildren(); await frame();
+    } finally { fallback(); live.stop(); }
+    expect(live).to.deep.equal([]);
+  });
+
+  it('schedules and cancels its announcement on the window it is shown in', async () => {
+    const frameEl = document.createElement('iframe');
+    document.body.append(frameEl);
+    await new Promise(r => setTimeout(r));
+    const el = await mount(slidesHtml(3));
+    frameEl.contentDocument.body.append(el); await frame();
+    const used = spyFrames(frameEl.contentWindow);
+    try { el.current = 1; el.remove(); } finally { used.restore(); frameEl.remove(); }
+    expect(used).to.deep.equal(['request', 'cancel']);
+  });
+
+  it('announces an untitled slide by its positional name only once', async function () {
     const el = await mount('<div>One</div><div>Two</div><div>Three</div>');
-    await tick();
-    el.shadowRoot.querySelector('[data-carousel-next]').click();
-    await tick();
-    expect(el.shadowRoot.querySelector('.au-carousel-live').textContent).to.equal('Item 2 of 3');
+    await frame();
+    const calls = recordAriaNotify(this);
+    try {
+      el.shadowRoot.querySelector('[data-carousel-next]').click();
+      await frame();
+    } finally { calls.restore(); }
+    expect(calls.map(c => c.message)).to.deep.equal(['Item 2 of 3']);
     expect(el._dots[1].getAttribute('aria-label')).to.equal('Item 2 of 3');
+    const restore = withoutAriaNotify();
+    try { el.slideTo(2); await frame(); } finally { restore(); }
+    expect(el._live.textContent).to.equal('Item 3 of 3');
   });
 
   it('applies localized aria-labels to prev/next and the pagination group', async () => {
@@ -337,12 +460,16 @@ describe('AuCarousel', () => {
     const dots = [...el.shadowRoot.querySelectorAll('.au-carousel-dot')];
     dots[0].focus();
     live.textContent = ''; // clear whatever the initial render announced
-    dots[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    await tick();
+    const calls = recordAriaNotify();
+    try {
+      dots[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await frame();
+    } finally { calls.restore(); }
     // The focused dot announces its own "{title}, {current} of {total}" name, so
-    // the live region must stay empty to avoid a double announcement.
+    // neither channel may speak again: that would be a double announcement.
     expect(el.current).to.equal(1);
     expect(live.textContent).to.equal('');
+    expect(calls).to.deep.equal([]);
   });
 
   it('refresh() re-reads a slide title changed at runtime (locale switch)', async () => {

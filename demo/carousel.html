@@ -61,7 +61,7 @@
   <p>
     Put each slide directly inside <code>&lt;au-carousel&gt;</code> as an HTML element.
     Slides can contain links or buttons. The component adds a named pagination button for each slide,
-    previous/next buttons, responsive sizing and a polite live region.
+    previous/next buttons, responsive sizing and slide-change announcements (<code>ariaNotify()</code>, or a polite live region where the browser lacks it, a detectable policy blocks it, the call throws, or the browser is ChromeOS).
     The dot group has one Tab stop. Tab order is <strong>pagination → content → prev/next</strong>.
   </p>
   <p class="note">
@@ -192,7 +192,7 @@
     <li><strong>Tab order (dots → content → arrows):</strong> <kbd>Tab</kbd> reaches the dot group first. Use <kbd>←</kbd>/<kbd>→</kbd>/<kbd>Home</kbd>/<kbd>End</kbd> to select a slide. Tab from a dot enters the current slide's first eligible native control. Continue through slide content to the previous/next buttons; use <kbd>Shift</kbd>+<kbd>Tab</kbd> to go back. The carousel scrolls to follow focus.</li>
     <li><strong>Reading order:</strong> slides remain ordinary content in DOM order; the component does not hide off-screen slides from assistive technologies or remove their tab stops. Verify reading/navigation with your screen reader; automated browser tests are not a screen-reader result.</li>
     <li><strong>Named dots:</strong> inspect each dot's accessible name. A supplied title appears in the name, for example "Forest light, 3 of 6". Check the actual announcement with your screen reader.</li>
-    <li><strong>Change feedback:</strong> changed navigation and settled scrolling update a polite live region ("Forest light, item 3 of 6"), except while a named dot is focused to avoid duplicate announcements. Title edits and reordering are silent.</li>
+    <li><strong>Change feedback:</strong> changed navigation and settled scrolling are announced ("Forest light, item 3 of 6") through <code>ariaNotify()</code>, or a polite live region where the browser lacks it, a detectable policy blocks it, the call throws, or the browser is ChromeOS, except while a named dot is focused to avoid duplicate announcements. Title edits and reordering are silent.</li>
     <li><strong>Reach the end:</strong> controls reach the last slide at the track's start edge (right in RTL). Boundary arrows remain focusable with <code>aria-disabled="true"</code> and do nothing when activated again.</li>
     <li><strong>Responsive:</strong> narrow the window — slides-per-view steps 3 → 2 → 1 via <code>@container</code>.</li>
     <li><strong>Reduced motion:</strong> turn it on in your OS — scrolling jumps instantly.</li>
@@ -236,7 +236,7 @@
     <tr><th scope="col">Attribute</th><th scope="col">Description</th><th scope="col">Default</th></tr>
     <tr><td><code>data-title</code> (per slide)</td><td>Accessible name for that slide's dot</td><td>heading → positional</td></tr>
     <tr><td><code>data-dot-template</code></td><td>Dot accessible name, so a screen reader hears the title <em>and</em> the position; tokens <code>{title}</code> <code>{current}</code> <code>{total}</code> (i18n)</td><td>{title}, {current} of {total}</td></tr>
-    <tr><td><code>data-live-template</code></td><td>Live-region announcement; tokens <code>{title}</code> <code>{current}</code> <code>{total}</code></td><td>{title}, item {current} of {total}</td></tr>
+    <tr><td><code>data-live-template</code></td><td>Slide-change announcement (ariaNotify or live region); tokens <code>{title}</code> <code>{current}</code> <code>{total}</code></td><td>{title}, item {current} of {total}</td></tr>
     <tr><td><code>data-item-fallback</code></td><td>Positional dot name when a slide has no title/heading</td><td>Item {current} of {total}</td></tr>
     <tr><td><code>data-text-instructions</code></td><td>Visually-hidden hint on how to operate the dots, tied to the pagination group via <code>aria-describedby</code> (i18n)</td><td>Use the arrow keys to move between slides.</td></tr>
     <tr><td><code>data-text-prev</code></td><td>Previous-button <code>aria-label</code> (i18n)</td><td>Previous slide</td></tr>
