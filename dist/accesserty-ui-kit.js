@@ -1311,7 +1311,7 @@
 				}
 				this._scrollTarget = null;
 			}
-			let nearest = 0, distance = Infinity;
+			let nearest = 0, distance = 1e400;
 			this._slides.forEach((slide, i) => {
 				const delta = Math.abs(this._startDistance(slide));
 				if (delta < distance) {
@@ -2653,7 +2653,7 @@
 		handleFiles(fileList) {
 			if (this.effectiveDisabled) return;
 			const maxTotalSizeMB = this.limit("max-total-size-mb", 20);
-			const maxFiles = Math.min(Math.floor(this.limit("max-files", 5)), this.hasAttribute("multiple") ? Infinity : 1);
+			const maxFiles = Math.min(Math.floor(this.limit("max-files", 5)), this.hasAttribute("multiple") ? 1e400 : 1);
 			const maxSizeMB = this.limit("max-size-mb", 5);
 			const acceptAttr = this.getAttribute("accept");
 			const acceptList = acceptAttr ? acceptAttr.toLowerCase().split(",").map((type) => type.trim()).filter(Boolean) : [];

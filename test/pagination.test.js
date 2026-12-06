@@ -112,7 +112,12 @@ describe('AuPagination Web Component', () => {
     const calls = recordAriaNotify();
     try {
       frameEl.contentDocument.body.append(el); await nextFrame();
-      el._goto(2); await nextFrame();
+      el._goto(2);
+      // The announcement is queued on the frame's window (see viewOf in
+      // core/announce.js), which can run a frame after the top window's
+      // nextFrame (Chromium 153–156). Callbacks run in order, so this one
+      // runs after the component's.
+      await new Promise(r => frameEl.contentWindow.requestAnimationFrame(() => r()));
     } finally { calls.restore(); el.remove(); frameEl.remove(); }
     expect(calls).to.deep.equal([]);
     expect(el.liveRegion.textContent).to.equal('Page 2');
